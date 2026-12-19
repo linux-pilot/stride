@@ -49,6 +49,7 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
     private val prefs = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
     private val dir = File(context.cacheDir, "updates")
     private var job: Job? = null
+    private var retryOnReturn = false
 
     val currentVersion: String = context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0"
 
@@ -165,11 +166,16 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
     }
 
     internal fun onInstallStatus(intent: Intent) {
-        val release = (state.value as? UpdateState.Installing)?.release
+        val release = when (val s = state.value) {
+            is UpdateState.Ready -> s.release
+            is UpdateState.Installing -> s.release
+            else -> null
+        }
+        val userPresent = intent.getBooleanExtra(EXTRA_USER_PRESENT, false)
         when (val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
-                if (confirm != null && intent.getBooleanExtra(EXTRA_USER_PRESENT, false)) {
+                if (confirm != null && userPresent) {
                     context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 } else if (release != null) {
                     _state.value = UpdateState.Ready(release) // ask on Home next time
@@ -179,13 +185,24 @@ class Updater(private val context: Context, private val scope: CoroutineScope, p
             else -> {
                 Log.w(TAG, "Install status $status: ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
                 prefs.edit { remove(KEY_INSTALLING) }
-                _state.value = if (status == PackageInstaller.STATUS_FAILURE_ABORTED && release != null) {
-                    UpdateState.Ready(release) // you said no; offer it again
+                if (release == null) return // already handled (Android can report an abort twice)
+                if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+                    // You said no, or went to allow Stride to install apps: offer it again, and carry
+                    // on by itself if you come back with that allowed.
+                    _state.value = UpdateState.Ready(release)
+                    retryOnReturn = userPresent
                 } else {
-                    UpdateState.Failed("Android refused the update")
+                    _state.value = UpdateState.Failed("Android refused the update")
                 }
             }
         }
+    }
+
+    /** Back in the app: finish an install that was waiting for "install unknown apps". */
+    fun onReturn() {
+        if (!retryOnReturn) return
+        retryOnReturn = false
+        if (context.packageManager.canRequestPackageInstalls()) install(userPresent = true)
     }
 
     /** After Android replaced the app: tidy up, and say so if the update came from here. */

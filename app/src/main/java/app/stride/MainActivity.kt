@@ -15,6 +15,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        stride.updater.onReturn()
         stride.updater.checkIfDue()
     }
 
