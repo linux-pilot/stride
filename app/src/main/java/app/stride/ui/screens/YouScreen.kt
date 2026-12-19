@@ -1,20 +1,14 @@
 package app.stride.ui.screens
 
-import androidx.compose.foundation.background
-import androidx.compose.ui.unit.coerceAtLeast
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.draw.rotate
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,33 +16,51 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.coerceAtLeast
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.stride.data.PeriodStats
-import app.stride.data.SampleData
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.stride.data.Overview
+import app.stride.data.Period
+import app.stride.data.PeriodSummary
+import app.stride.data.db.ProfileEntity
+import app.stride.recording.Format
+import app.stride.stride
 import app.stride.ui.components.Avatar
 import app.stride.ui.components.EqualRow
 import app.stride.ui.components.NumberWithUnit
@@ -59,13 +71,23 @@ import app.stride.ui.theme.DisplayFont
 import app.stride.ui.theme.LocalAccent
 import app.stride.ui.theme.StrideColors
 import app.stride.ui.theme.StrideIcons
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-@OptIn(ExperimentalMaterial3Api::class)
+private val sportColors = listOf(Color(0xFF4B2FD1), Color(0xFFB9ABFF), Color(0xFFE3DCFF), Color(0xFF8A7FB8))
+private val UpInk = Color(0xFF145C32)
+private val DownInk = Color(0xFF8A1C1C)
+
 @Composable
-fun YouScreen(accentIndex: Int, onAccentChange: (Int) -> Unit) {
+fun YouScreen() {
     val accent = LocalAccent.current
+    val repo = LocalContext.current.stride.repository
+    val overview by repo.overview.collectAsStateWithLifecycle()
+    val profile by repo.profile.collectAsStateWithLifecycle()
     var period by rememberSaveable { mutableIntStateOf(1) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    val o = overview ?: return Box(Modifier.fillMaxSize().background(StrideColors.Surface))
+    val summary = o.periods.getValue(Period.entries[period])
 
     LazyColumn(
         Modifier.fillMaxSize().background(StrideColors.Surface).statusBarsPadding(),
@@ -74,66 +96,111 @@ fun YouScreen(accentIndex: Int, onAccentChange: (Int) -> Unit) {
     ) {
         item {
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Avatar(SampleData.me.initials, accent, StrideColors.Ink, size = 68.dp, shape = RoundedCornerShape(24.dp))
+                Avatar(initials(profile.name), accent, StrideColors.Ink, size = 68.dp, shape = RoundedCornerShape(24.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(SampleData.me.name.lowercase(), style = MaterialTheme.typography.headlineMedium, fontSize = 26.sp, lineHeight = 27.sp, color = StrideColors.Ink)
-                    Text("${SampleData.me.city} · ${SampleData.LIFETIME_KM} lifetime", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = StrideColors.InkMuted)
+                    Text(
+                        profile.name.ifBlank { "you" }.lowercase(), style = MaterialTheme.typography.headlineMedium,
+                        fontSize = 26.sp, lineHeight = 27.sp, color = StrideColors.Ink, maxLines = 1,
+                    )
+                    Text(
+                        "${Format.kmShort(o.lifetimeKm)} km lifetime · ${o.totalActivities} ${plural(o.totalActivities, "activity", "activities")}",
+                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = StrideColors.InkMuted,
+                    )
                 }
                 RoundIconButton(StrideIcons.Settings, "Settings", onClick = { showSettings = true })
             }
         }
         item { Segmented(listOf("Week", "Month", "Year"), period, { period = it }) }
-        item { PeriodCard(SampleData.periods[period]) }
-        item { TotalsGrid(SampleData.periods[period]) }
+        item { PeriodCard(summary) }
+        item { TotalsGrid(summary) }
         item {
             EqualRow(gap = 10.dp) {
-                BigTile(StrideIcons.Bolt, "12 days", "current streak", accent, StrideColors.Ink, StrideColors.Ink, Modifier.weight(1f))
-                BigTile(StrideIcons.Clock, SampleData.periods[period].movingTime, "moving, ${SampleData.periods[period].label.lowercase()}", StrideColors.Ink, StrideColors.Surface, Color(0xFFCFC8DE), Modifier.weight(1f))
+                BigTile(
+                    StrideIcons.Bolt, "${o.currentStreakDays} ${plural(o.currentStreakDays, "day", "days")}", "current streak",
+                    accent, StrideColors.Ink, StrideColors.Ink, Modifier.weight(1f),
+                )
+                BigTile(
+                    StrideIcons.Clock, Format.hoursMinutes(summary.movingTimeMs), "moving, ${summary.label.lowercase()}",
+                    StrideColors.Ink, StrideColors.Surface, Color(0xFFCFC8DE), Modifier.weight(1f),
+                )
             }
         }
-        item { PaceTrendCard() }
-        item { SportMixCard() }
+        if (o.paceTrend.count { it != null } >= 2) item { PaceTrendCard(o.paceTrend) }
+        if (o.sportMixThisYear.isNotEmpty()) item { SportMixCard(o) }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionTitle("Best efforts")
                 EqualRow {
-                    SampleData.bestEfforts.forEach { (distance, time) ->
+                    listOf("1 km" to o.best1kMs, "5 km" to o.best5kMs, "10 km" to o.best10kMs).forEach { (distance, ms) ->
                         Column(
                             Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(StrideColors.SurfaceContainer).padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(distance, style = MaterialTheme.typography.labelSmall, color = StrideColors.InkMuted)
-                            Text(time, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, color = StrideColors.Ink)
+                            Text(Format.effort(ms), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp, color = StrideColors.Ink)
                         }
                     }
                 }
             }
         }
         item {
+            val records = listOf(
+                "Longest run" to o.longestRunM?.let { "${Format.km(it)} km" },
+                "Longest ride" to o.longestRideM?.let { "${Format.km(it)} km" },
+                "Biggest climb" to o.biggestClimbM?.let { "%,.0f m".format(it) },
+                "Longest streak" to o.longestStreakDays.takeIf { it > 0 }?.let { "$it ${plural(it, "day", "days")}" },
+            )
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionTitle("Personal records")
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(StrideColors.SurfaceCard).padding(horizontal = 18.dp, vertical = 6.dp)) {
-                    SampleData.records.forEachIndexed { i, (label, value) ->
+                    records.forEachIndexed { i, (label, value) ->
                         Row(Modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(label, style = MaterialTheme.typography.bodyMedium, color = StrideColors.InkMuted, modifier = Modifier.weight(1f))
-                            Text(value, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
+                            Text(value ?: "–", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
                         }
-                        if (i < SampleData.records.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(StrideColors.Outline.copy(alpha = 0.5f)))
+                        if (i < records.lastIndex) Box(Modifier.fillMaxWidth().height(1.dp).background(StrideColors.Outline.copy(alpha = 0.5f)))
                     }
                 }
             }
         }
     }
 
-    if (showSettings) {
-        ModalBottomSheet(onDismissRequest = { showSettings = false }, containerColor = StrideColors.Surface) {
-            Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("accent color", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
+    if (showSettings) SettingsSheet(profile, onDismiss = { showSettings = false })
+}
+
+private fun plural(n: Int, one: String, many: String) = if (n == 1) one else many
+
+private fun initials(name: String): String =
+    name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }.take(2).joinToString("") { it.first().uppercase() }.ifEmpty { "ME" }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SettingsSheet(profile: ProfileEntity, onDismiss: () -> Unit) {
+    val repo = LocalContext.current.stride.repository
+    val scope = rememberCoroutineScope()
+    val name = rememberTextFieldState(profile.name)
+    fun update(change: (ProfileEntity) -> ProfileEntity) {
+        scope.launch { repo.updateProfile(change) }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = {
+            val typed = name.text.toString().trim()
+            if (typed != profile.name) update { it.copy(name = typed) }
+            onDismiss()
+        },
+        containerColor = StrideColors.Surface,
+    ) {
+        Column(Modifier.padding(start = 24.dp, end = 24.dp, bottom = 24.dp).navigationBarsPadding(), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Text("settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
+            OutlinedTextField(state = name, label = { Text("Your name") }, modifier = Modifier.fillMaxWidth(), lineLimits = TextFieldLineLimits.SingleLine)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Accent color", style = MaterialTheme.typography.titleSmall, color = StrideColors.Ink)
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     AccentOptions.forEachIndexed { i, option ->
-                        val on = i == accentIndex
+                        val on = i == profile.accentIndex
                         Surface(
-                            onClick = { onAccentChange(i) },
+                            onClick = { update { it.copy(accentIndex = i) } },
                             shape = CircleShape,
                             color = option.color,
                             modifier = Modifier
@@ -146,6 +213,13 @@ fun YouScreen(accentIndex: Int, onAccentChange: (Int) -> Unit) {
                     }
                 }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Audio cues", style = MaterialTheme.typography.titleSmall, color = StrideColors.Ink)
+                    Text("Announce each kilometre while recording", style = MaterialTheme.typography.bodyMedium, color = StrideColors.InkMuted)
+                }
+                Switch(checked = profile.audioCues, onCheckedChange = { on -> update { it.copy(audioCues = on) } })
+            }
         }
     }
 }
@@ -157,9 +231,8 @@ private fun SectionTitle(text: String) {
 
 /** Distance for the chosen period with one bar per day / week / month. */
 @Composable
-private fun PeriodCard(stats: PeriodStats) {
-    val max = stats.bars.maxOf { it.second }.coerceAtLeast(1f)
-    val trendInk = if (stats.changeUp) Color(0xFF145C32) else StrideColors.Error
+private fun PeriodCard(stats: PeriodSummary) {
+    val max = stats.bars.maxOf { it.km }.coerceAtLeast(0.001)
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(StrideColors.SurfaceCard).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -167,37 +240,40 @@ private fun PeriodCard(stats: PeriodStats) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(stats.label, style = MaterialTheme.typography.labelMedium, color = StrideColors.InkMuted)
-                NumberWithUnit((if (stats.distanceKm >= 100) "%,.0f" else "%,.1f").format(stats.distanceKm), " km", MaterialTheme.typography.displayMedium, 18.sp, color = StrideColors.Ink)
+                NumberWithUnit(Format.kmShort(stats.distanceKm), " km", MaterialTheme.typography.displayMedium, 18.sp, color = StrideColors.Ink)
             }
-            Row(
-                Modifier.height(30.dp).clip(CircleShape).background(if (stats.changeUp) Color(0xFFDDF3E3) else StrideColors.PrimarySoft).padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Icon(StrideIcons.TrendUp, null, tint = trendInk, modifier = Modifier.size(14.dp).rotate(if (stats.changeUp) 0f else 180f))
-                Text(stats.change, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = trendInk)
+            stats.change?.let { change ->
+                val up = change >= 0
+                val ink = if (up) UpInk else DownInk
+                Row(
+                    Modifier.height(30.dp).clip(CircleShape).background(if (up) Color(0xFFDDF3E3) else Color(0xFFFBE0E0)).padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(StrideIcons.TrendUp, null, tint = ink, modifier = Modifier.size(14.dp).rotate(if (up) 0f else 180f))
+                    Text("${"%.0f".format(abs(change) * 100)}% vs ${stats.previousLabel}", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = ink)
+                }
             }
         }
-        val gap = if (stats.bars.size > 7) 4.dp else 10.dp
-        EqualRow(gap = gap, modifier = Modifier.height(110.dp)) {
-            stats.bars.forEachIndexed { i, (label, km) ->
-                val now = i == stats.bars.lastIndex
+        val dense = stats.bars.size > 7
+        EqualRow(gap = if (dense) 4.dp else 10.dp, modifier = Modifier.height(110.dp)) {
+            stats.bars.forEach { bar ->
                 Column(Modifier.weight(1f).fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)) {
                     Box(
-                        Modifier.fillMaxWidth().height((88 * km / max).dp.coerceAtLeast(4.dp)).clip(RoundedCornerShape(if (stats.bars.size > 7) 6.dp else 14.dp))
+                        Modifier.fillMaxWidth().height((88 * bar.km / max).dp.coerceAtLeast(4.dp)).clip(RoundedCornerShape(if (dense) 6.dp else 14.dp))
                             .background(
                                 when {
-                                    km == 0f -> StrideColors.SurfaceContainer
-                                    now -> StrideColors.Primary
+                                    bar.km == 0.0 -> StrideColors.SurfaceContainer
+                                    bar.current -> StrideColors.Primary
                                     else -> StrideColors.PrimaryContainer
                                 },
                             )
-                            .semantics { contentDescription = "$label: $km km" },
+                            .semantics { contentDescription = "${bar.label}: ${"%.1f".format(bar.km)} km" },
                     )
                     Text(
-                        label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
-                        fontWeight = if (now) FontWeight.ExtraBold else FontWeight.SemiBold,
-                        color = if (now) StrideColors.Ink else StrideColors.InkMuted,
+                        bar.label, style = MaterialTheme.typography.labelSmall, maxLines = 1,
+                        fontWeight = if (bar.current) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (bar.current) StrideColors.Ink else StrideColors.InkMuted,
                     )
                 }
             }
@@ -206,12 +282,12 @@ private fun PeriodCard(stats: PeriodStats) {
 }
 
 @Composable
-private fun TotalsGrid(stats: PeriodStats) {
+private fun TotalsGrid(stats: PeriodSummary) {
     val cells = listOf(
         "Activities" to "${stats.activities}",
-        "Elevation" to stats.elevation,
-        "Avg pace" to "${stats.avgPace} /km",
-        "Active days" to stats.activeDays,
+        "Elevation" to "%,.0f m".format(stats.elevationM),
+        "Avg run pace" to (stats.runPaceSecPerKm?.let { "${Format.pace(it)} /km" } ?: "–"),
+        "Active days" to "${stats.activeDays} / ${stats.daysSoFar}",
     )
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         cells.chunked(2).forEach { row ->
@@ -230,51 +306,53 @@ private fun TotalsGrid(stats: PeriodStats) {
     }
 }
 
-private fun paceLabel(seconds: Int) = "%d:%02d".format(seconds / 60, seconds % 60)
-
-/** Average run pace per week, last 8 weeks. Faster pace is drawn higher. */
+/** Average run pace per week, last 8 weeks (gaps where there were no runs). Faster is drawn higher. */
 @Composable
-private fun PaceTrendCard() {
-    val trend = SampleData.paceTrend
-    val slow = trend.max()
-    val fast = trend.min()
-    val delta = trend.first() - trend.last()
+private fun PaceTrendCard(trend: List<Double?>) {
+    val known = trend.filterNotNull()
+    val slow = known.max()
+    val fast = known.min()
+    val delta = known.first() - known.last()
     val line = StrideColors.Primary
     val dot = LocalAccent.current
+    val card = StrideColors.SurfaceCard
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(StrideColors.SurfaceCard).padding(18.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(card).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Run pace, last 8 weeks", style = MaterialTheme.typography.labelMedium, color = StrideColors.InkMuted)
-                NumberWithUnit(paceLabel(trend.last()), " /km", MaterialTheme.typography.displayMedium.copy(fontSize = 34.sp, lineHeight = 34.sp), 16.sp, color = StrideColors.Ink)
+                NumberWithUnit(Format.pace(known.last()), " /km", MaterialTheme.typography.displayMedium.copy(fontSize = 34.sp, lineHeight = 34.sp), 16.sp, color = StrideColors.Ink)
             }
-            Text(
-                if (delta >= 0) "${paceLabel(delta)} faster" else "${paceLabel(-delta)} slower",
-                fontSize = 13.sp, fontWeight = FontWeight.ExtraBold,
-                color = if (delta >= 0) Color(0xFF145C32) else StrideColors.Error,
-            )
+            if (abs(delta) >= 1) {
+                Text(
+                    "${Format.pace(abs(delta))} ${if (delta > 0) "faster" else "slower"}",
+                    fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = if (delta > 0) UpInk else DownInk,
+                )
+            }
         }
         Canvas(
             Modifier.fillMaxWidth().height(90.dp).semantics {
-                contentDescription = "Pace went from ${paceLabel(trend.first())} to ${paceLabel(trend.last())} per km over 8 weeks"
+                contentDescription = "Run pace went from ${Format.pace(known.first())} to ${Format.pace(known.last())} per km"
             },
         ) {
             val pad = 8.dp.toPx()
-            val range = (slow - fast).coerceAtLeast(1)
-            val points = trend.mapIndexed { i, sec ->
-                Offset(
-                    pad + i * (size.width - 2 * pad) / (trend.size - 1),
-                    pad + (sec - fast).toFloat() / range * (size.height - 2 * pad),
-                )
+            val range = (slow - fast).coerceAtLeast(1.0)
+            val points = trend.mapIndexedNotNull { i, sec ->
+                sec?.let {
+                    Offset(
+                        pad + i * (size.width - 2 * pad) / (trend.size - 1),
+                        pad + ((it - fast) / range * (size.height - 2 * pad)).toFloat(),
+                    )
+                }
             }
             for (i in 0 until points.lastIndex) {
                 drawLine(line, points[i], points[i + 1], strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
             }
             points.forEachIndexed { i, p ->
                 val last = i == points.lastIndex
-                drawCircle(if (last) line else StrideColors.SurfaceCard, (if (last) 7 else 5).dp.toPx(), p)
+                drawCircle(if (last) line else card, (if (last) 7f else 5f).dp.toPx(), p)
                 drawCircle(if (last) dot else line, (if (last) 4f else 2.5f).dp.toPx(), p)
             }
         }
@@ -283,23 +361,28 @@ private fun PaceTrendCard() {
 
 /** Share of this year's distance per sport. */
 @Composable
-private fun SportMixCard() {
-    val mix = SampleData.sportMix
-    val total = mix.sumOf { it.km.toDouble() }.toFloat()
+private fun SportMixCard(o: Overview) {
+    val mix = o.sportMixThisYear
+    val total = mix.sumOf { it.km }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(StrideColors.SurfaceCard).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Sport mix this year", style = MaterialTheme.typography.labelMedium, color = StrideColors.InkMuted)
         Row(Modifier.fillMaxWidth().height(16.dp).clip(CircleShape), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            mix.forEach { Box(Modifier.weight(it.km / total).fillMaxHeight().background(it.color)) }
+            mix.forEachIndexed { i, s ->
+                Box(Modifier.weight((s.km / total).toFloat().coerceAtLeast(0.01f)).fillMaxHeight().background(sportColors[i % sportColors.size]))
+            }
         }
-        mix.forEach { s ->
+        mix.forEachIndexed { i, s ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box(Modifier.size(12.dp).clip(CircleShape).background(s.color))
+                Box(Modifier.size(12.dp).clip(CircleShape).background(sportColors[i % sportColors.size]))
                 Text(s.sport, style = MaterialTheme.typography.bodyMedium, color = StrideColors.Ink, modifier = Modifier.weight(1f))
-                Text("%,.0f km".format(s.km), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
-                Text("${(s.km / total * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = StrideColors.InkMuted, modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End)
+                Text("${Format.kmShort(s.km)} km", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
+                Text(
+                    "${(s.km / total * 100).toInt()}%", style = MaterialTheme.typography.labelMedium, color = StrideColors.InkMuted,
+                    modifier = Modifier.widthIn(min = 36.dp), textAlign = TextAlign.End,
+                )
             }
         }
     }
@@ -307,7 +390,7 @@ private fun SportMixCard() {
 
 @Composable
 private fun BigTile(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     value: String,
     label: String,
     container: Color,
@@ -317,7 +400,7 @@ private fun BigTile(
 ) {
     Column(modifier.clip(RoundedCornerShape(28.dp)).background(container).padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Icon(icon, null, tint = ink, modifier = Modifier.size(22.dp))
-        Text(value, fontFamily = DisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 32.sp, letterSpacing = (-1.4).sp, color = ink)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = labelColor)
+        Text(value, fontFamily = DisplayFont, fontWeight = FontWeight.ExtraBold, fontSize = 32.sp, lineHeight = 32.sp, letterSpacing = (-1.4).sp, color = ink, maxLines = 1)
+        Text(label, style = MaterialTheme.typography.labelMedium, color = labelColor, maxLines = 1)
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,10 +18,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -34,6 +39,8 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.stride.ui.theme.DisplayFont
@@ -42,14 +49,16 @@ import app.stride.ui.theme.StrideColors
 import app.stride.ui.theme.StrideIcons
 
 @Composable
-fun WelcomeScreen(onStart: () -> Unit) {
+fun WelcomeScreen(onStart: (name: String) -> Unit) {
     val accent = LocalAccent.current
+    val name = rememberTextFieldState()
     Column(
         Modifier
             .fillMaxSize()
             .background(StrideColors.Surface)
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         // Hero card: route squiggle, a stat sticker and a streak sticker.
         Box(
@@ -122,9 +131,16 @@ fun WelcomeScreen(onStart: () -> Unit) {
                 "Track every move and watch yourself get better. Just you, your data, your pace.",
                 style = MaterialTheme.typography.bodyLarge, color = StrideColors.InkMuted, modifier = Modifier.widthIn(max = 300.dp),
             )
-            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                state = name,
+                label = { Text("What should we call you?") },
+                lineLimits = TextFieldLineLimits.SingleLine,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Done),
+                onKeyboardAction = { onStart(name.text.toString()) },
+                modifier = Modifier.fillMaxWidth(),
+            )
             Button(
-                onClick = onStart,
+                onClick = { onStart(name.text.toString()) },
                 modifier = Modifier.fillMaxWidth().height(58.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = StrideColors.Ink, contentColor = StrideColors.Surface),
             ) {

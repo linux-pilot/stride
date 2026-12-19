@@ -24,7 +24,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -169,8 +171,10 @@ fun EqualRow(gap: Dp = 8.dp, modifier: Modifier = Modifier, content: @Composable
 }
 
 /**
- * Stylised map with a route, standing in for MapLibre until maps are wired up.
- * [route] points are 0..1 in both axes.
+ * Your route on a plain metre grid (no map tiles, so nothing leaves the phone).
+ * [route] and [ghostRoutes] are in metres from one [Projection]; the view fits [route]
+ * with [padding] on each side and draws the ghosts at the same scale, clipped.
+ * [showPosition] is a 0..1 point, used only when there's no route.
  */
 @Composable
 fun MapSketch(
@@ -182,33 +186,42 @@ fun MapSketch(
     endColor: Color = StrideColors.Ink,
     showPosition: Offset? = null,
     ghostRoutes: List<List<Offset>> = emptyList(),
+    padding: Float = 0.14f,
+    insetTop: Dp = 0.dp,
+    insetBottom: Dp = 0.dp,
 ) {
-    Canvas(modifier) {
+    Canvas(modifier.clipToBounds()) {
         drawRect(if (dark) StrideColors.NightCard else StrideColors.MapGround)
-        if (!dark) {
-            drawCircle(StrideColors.MapPark, radius = size.minDimension * 0.32f, center = Offset(size.width * 0.02f, size.height * 0.9f))
-            drawCircle(StrideColors.MapWater, radius = size.minDimension * 0.28f, center = Offset(size.width * 1.02f, size.height * 0.05f))
-        }
-        val road = if (dark) Color(0xFF2F2A38) else Color.White
-        val w = size.width
-        val h = size.height
-        drawLine(road, Offset(0f, h * 0.27f), Offset(w, h * 0.42f), strokeWidth = 12.dp.toPx())
-        drawLine(road, Offset(0f, h * 0.74f), Offset(w, h * 0.64f), strokeWidth = 12.dp.toPx())
-        drawLine(road, Offset(w * 0.26f, 0f), Offset(w * 0.34f, h), strokeWidth = 10.dp.toPx())
-        drawLine(road, Offset(w * 0.72f, 0f), Offset(w * 0.64f, h), strokeWidth = 10.dp.toPx())
-        drawLine(road, Offset(0f, h * 0.52f), Offset(w, h * 0.52f), strokeWidth = 5.dp.toPx())
+        // Fit the route into the part of the canvas that isn't covered by overlays.
+        val top = insetTop.toPx()
+        val visible = Size(size.width, (size.height - top - insetBottom.toPx()).coerceAtLeast(1f))
+        val fit = Fit.of(route, visible, padding, top)
+        val grid = if (dark) Color(0xFF2F2A38) else Color.White
+        if (fit != null) {
+            // Grid lines every "nice" distance so the scale reads at a glance.
+            val step = niceStep(fit.metresAcross(size.width) / 5)
+            val startX = kotlin.math.floor(fit.toMetresX(0f) / step) * step
+            var x = startX
+            while (fit.x(x) <= size.width) { drawLine(grid, Offset(fit.x(x), 0f), Offset(fit.x(x), size.height), 1.5.dp.toPx()); x += step }
+            var y = kotlin.math.floor(fit.toMetresY(0f) / step) * step
+            while (fit.y(y) <= size.height) { drawLine(grid, Offset(0f, fit.y(y)), Offset(size.width, fit.y(y)), 1.5.dp.toPx()); y += step }
 
-        ghostRoutes.forEach { drawRoute(it, routeColor.copy(alpha = 0.3f), 5.dp.toPx()) }
-        if (route.size >= 2) {
-            if (!dark) drawRoute(route, Color.White, 11.dp.toPx())
-            drawRoute(route, routeColor, 5.5.dp.toPx())
-            val start = scaled(route.first())
-            val end = scaled(route.last())
-            drawCircle(endColor, 7.dp.toPx(), end)
-            drawCircle(if (dark) StrideColors.NightMuted else StrideColors.Ink, 9.dp.toPx(), start)
-            drawCircle(startColor, 6.5.dp.toPx(), start)
+            ghostRoutes.forEach { if (it.size >= 2) drawRoute(it.map(fit::apply), routeColor.copy(alpha = 0.28f), 4.dp.toPx()) }
+            val pts = route.map(fit::apply)
+            if (!dark) drawRoute(pts, Color.White, 11.dp.toPx())
+            drawRoute(pts, routeColor, 5.5.dp.toPx())
+            drawCircle(endColor, 7.dp.toPx(), pts.last())
+            drawCircle(if (dark) StrideColors.NightMuted else StrideColors.Ink, 9.dp.toPx(), pts.first())
+            drawCircle(startColor, 6.5.dp.toPx(), pts.first())
+        } else {
+            val step = 28.dp.toPx()
+            var x = 0f
+            while (x <= size.width) { drawLine(grid, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx()); x += step }
+            var y = 0f
+            while (y <= size.height) { drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx()); y += step }
+            route.singleOrNull()?.let { drawCircle(routeColor, 7.dp.toPx(), center) }
         }
-        showPosition?.let {
+        if (fit == null && route.isEmpty()) showPosition?.let {
             val p = scaled(it)
             drawCircle(StrideColors.Primary.copy(alpha = 0.14f), 40.dp.toPx(), p)
             drawCircle(Color.White, 15.dp.toPx(), p)
@@ -217,11 +230,46 @@ fun MapSketch(
     }
 }
 
+/** Uniform scale + offset that fits a route's bounding box into the canvas. */
+private class Fit(private val scale: Float, private val dx: Float, private val dy: Float) {
+    fun apply(o: Offset) = Offset(o.x * scale + dx, o.y * scale + dy)
+    fun x(metres: Float) = metres * scale + dx
+    fun y(metres: Float) = metres * scale + dy
+    fun toMetresX(px: Float) = (px - dx) / scale
+    fun toMetresY(px: Float) = (px - dy) / scale
+    fun metresAcross(px: Float) = px / scale
+
+    companion object {
+        /** Null when there's nothing to fit (fewer than 2 points, or all in one spot). */
+        fun of(route: List<Offset>, size: Size, padding: Float, top: Float = 0f): Fit? {
+            if (route.size < 2) return null
+            val minX = route.minOf { it.x }; val maxX = route.maxOf { it.x }
+            val minY = route.minOf { it.y }; val maxY = route.maxOf { it.y }
+            // At least ~60 m across so a short or stationary track isn't blown up to fill the screen.
+            val spanX = maxOf(maxX - minX, 60f)
+            val spanY = maxOf(maxY - minY, 60f)
+            val usableW = size.width * (1 - 2 * padding)
+            val usableH = size.height * (1 - 2 * padding)
+            if (usableW <= 0f || usableH <= 0f) return null
+            val scale = minOf(usableW / spanX, usableH / spanY)
+            val dx = size.width / 2 - (minX + maxX) / 2 * scale
+            val dy = top + size.height / 2 - (minY + maxY) / 2 * scale
+            return Fit(scale, dx, dy)
+        }
+    }
+}
+
+/** 1, 2 or 5 × a power of ten, at least [raw] (metres). */
+private fun niceStep(raw: Float): Float {
+    var magnitude = 1f
+    while (magnitude * 10 <= raw) magnitude *= 10
+    return listOf(1f, 2f, 5f, 10f).first { it * magnitude >= raw } * magnitude
+}
+
 private fun DrawScope.scaled(o: Offset) = Offset(o.x * size.width, o.y * size.height)
 
-/** Smooth polyline through the points (midpoint quadratic curves). */
-private fun DrawScope.drawRoute(points: List<Offset>, color: Color, width: Float) {
-    val pts = points.map { Offset(it.x * size.width, it.y * size.height) }
+/** Smooth polyline through the points, in pixels (midpoint quadratic curves). */
+private fun DrawScope.drawRoute(pts: List<Offset>, color: Color, width: Float) {
     val path = Path().apply {
         moveTo(pts[0].x, pts[0].y)
         for (i in 1 until pts.size - 1) {

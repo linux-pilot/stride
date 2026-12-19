@@ -63,6 +63,8 @@ fun LiveScreen(onFinish: () -> Unit) {
     val context = LocalContext.current
     val recorder = context.stride.recorder
     val state by recorder.state.collectAsStateWithLifecycle()
+    val repo = context.stride.repository
+    val audioCues = repo.profile.collectAsStateWithLifecycle().value.audioCues
     val scope = rememberCoroutineScope()
     val moving = state.status == RecordingStatus.RECORDING
     val ride = state.sport == "Ride"
@@ -94,8 +96,11 @@ fun LiveScreen(onFinish: () -> Unit) {
                 Text("$statusText · ${state.sport}", style = MaterialTheme.typography.labelLarge, color = StrideColors.NightText)
             }
             Spacer(Modifier.weight(1f))
-            RoundIconButton(StrideIcons.Speaker, "Audio cues on", onClick = {}, container = StrideColors.NightChip, tint = StrideColors.NightText)
-            RoundIconButton(StrideIcons.Lock, "Lock screen", onClick = {}, container = StrideColors.NightChip, tint = StrideColors.NightText)
+            RoundIconButton(
+                if (audioCues) StrideIcons.Speaker else StrideIcons.SpeakerOff, if (audioCues) "Turn audio cues off" else "Turn audio cues on",
+                onClick = { scope.launch { repo.updateProfile { it.copy(audioCues = !it.audioCues) } } },
+                container = if (audioCues) StrideColors.NightChip else StrideColors.NightCard, tint = StrideColors.NightText,
+            )
         }
 
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {

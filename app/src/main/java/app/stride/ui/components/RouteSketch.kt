@@ -6,26 +6,26 @@ import kotlin.math.cos
 import kotlin.math.max
 
 /**
- * Projects a real track into MapSketch's 0..1 box: north up, equal scale on both axes,
- * centred with a margin. Long tracks are thinned to at most [maxPoints] points.
+ * Flat projection around [origin]: x east and y south, both in metres, so every track
+ * projected with the same instance lines up on one map. Fine at the scale of an activity.
  */
-fun List<LatLon>.toSketch(margin: Float = 0.12f, maxPoints: Int = 300): List<Offset> {
-    if (isEmpty()) return emptyList()
-    val step = max(1, size / maxPoints)
-    val pts = filterIndexed { i, _ -> i % step == 0 || i == lastIndex }
-    val midLat = pts.map { it.latitude }.average()
-    val xScale = cos(Math.toRadians(midLat))
-    val xs = pts.map { it.longitude * xScale }
-    val ys = pts.map { it.latitude }
-    val minX = xs.min(); val maxX = xs.max(); val minY = ys.min(); val maxY = ys.max()
-    val span = max(max(maxX - minX, maxY - minY), 1e-9)
-    val usable = 1f - 2 * margin
-    val offX = (1f - ((maxX - minX) / span * usable).toFloat()) / 2
-    val offY = (1f - ((maxY - minY) / span * usable).toFloat()) / 2
-    return xs.indices.map { i ->
-        Offset(
-            offX + ((xs[i] - minX) / span * usable).toFloat(),
-            offY + ((maxY - ys[i]) / span * usable).toFloat(),
-        )
+class Projection(private val origin: LatLon) {
+    private val xScale = cos(Math.toRadians(origin.latitude)) * METRES_PER_DEGREE
+
+    fun project(p: LatLon) = Offset(
+        ((p.longitude - origin.longitude) * xScale).toFloat(),
+        ((origin.latitude - p.latitude) * METRES_PER_DEGREE).toFloat(),
+    )
+
+    private companion object {
+        const val METRES_PER_DEGREE = 111_320.0
     }
+}
+
+/** A track as map points for [MapSketch], thinned to at most [maxPoints]. */
+fun List<LatLon>.toSketch(projection: Projection? = null, maxPoints: Int = 300): List<Offset> {
+    if (isEmpty()) return emptyList()
+    val p = projection ?: Projection(first())
+    val step = max(1, size / maxPoints)
+    return filterIndexed { i, _ -> i % step == 0 || i == lastIndex }.map(p::project)
 }

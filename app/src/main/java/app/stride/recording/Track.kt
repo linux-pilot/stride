@@ -93,6 +93,10 @@ class WaypointFilter(private val maxSpeedMps: Double) {
         if (last != null && fix.elapsedMs <= last.elapsedMs) return Classification.IGNORE_DUPLICATE_TIMESTAMP
         if (motion == Motion.AUTO_PAUSED) {
             if (!isMovingNow) return Classification.IGNORE_AUTO_PAUSED
+            // A glitch far from where you stopped is not you moving: stay paused.
+            if (last != null && Geo.distance(last, fix) / ((fix.elapsedMs - last.elapsedMs) / 1000.0) > maxSpeedMps) {
+                return Classification.IGNORE_JUMP
+            }
             forceAcceptNext = true
             return Classification.ACCEPT_AUTORESUMING
         }
@@ -156,6 +160,15 @@ class AutoPauseDetector(
         val metres = Geo.distance(oldest, fix)
         val noise = maxOf(minWindowMoveM, (fix.horizontalAccuracy ?: 0f).toDouble())
         return metres > noise && metres / (dtMs / 1000.0) > speedThresholdMps
+    }
+
+    /** Speed from positions over the recent window, for devices that don't report one. Null until the window fills. */
+    fun windowSpeedMps(): Double? {
+        val first = recent.firstOrNull() ?: return null
+        val last = recent.last()
+        val dtMs = last.elapsedMs - first.elapsedMs
+        if (dtMs < windowMs) return null
+        return Geo.distance(first, last) / (dtMs / 1000.0)
     }
 
     fun shouldPause(nowElapsedMs: Long): Boolean {

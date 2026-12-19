@@ -1,5 +1,6 @@
 package app.stride.recording
 
+import app.stride.data.StrideRepository
 import app.stride.data.db.ActivityDao
 import app.stride.data.db.ActivityEntity
 import app.stride.data.db.ActivityStatus
@@ -77,8 +78,8 @@ class Recorder(
     private val ready = CompletableDeferred<Unit>()
 
     // Clocks: elapsed and timer are "base + time since this process's reference point".
-    private var elapsedBaseMs = 0L
-    private var elapsedRefRealtime = 0L
+    @Volatile private var elapsedBaseMs = 0L
+    @Volatile private var elapsedRefRealtime = 0L
     private var timerBaseMs = 0L
     private var timerSegmentStart: Long? = null // realtime when the current moving segment started
 
@@ -170,7 +171,13 @@ class Recorder(
     suspend fun save(title: String, notes: String, effort: Int?): String? = command {
         val guid = state.value.guid ?: return@command null
         if (state.value.status != RecordingStatus.FINISHED) return@command null
-        updateActivity { it.copy(status = ActivityStatus.SAVED, title = title.ifBlank { null }, notes = notes.ifBlank { null }, effort = effort) }
+        val track = dao.acceptedWaypoints(guid).map { it.distanceM to it.timerTimeMs }
+        updateActivity {
+            StrideRepository.withBestEfforts(
+                it.copy(status = ActivityStatus.SAVED, title = title.trim().ifBlank { null }, notes = notes.trim().ifBlank { null }, effort = effort),
+                track,
+            )
+        }
         _state.value = RecordingState()
         guid
     }
@@ -183,11 +190,10 @@ class Recorder(
     }
 
     /** A new location fix. Written to the database whatever its classification. */
-    suspend fun onFix(raw: Fix) = command {
+    suspend fun onFix(fix: Fix) = command {
         val s = state.value
         if (!s.isActive) return@command
         lastFixRealtime = clock.elapsedRealtimeMs()
-        val fix = raw
         val moving = autoPause.onFix(fix)
         val motion = when (s.status) {
             RecordingStatus.PAUSED -> Motion.MANUAL_PAUSED
@@ -228,7 +234,7 @@ class Recorder(
             it.copy(
                 gps = GpsStatus.OK,
                 distanceM = distance,
-                speedMps = if (it.status == RecordingStatus.RECORDING) (fix.speed ?: 0f) else 0f,
+                speedMps = if (it.status == RecordingStatus.RECORDING) currentSpeed(fix) else 0f,
                 elevationGainM = elevation.gainM,
                 route = if (classification.accepted) it.route + LatLon(fix.latitude, fix.longitude) else it.route,
                 splitsMs = splits.splits.toList(),
@@ -238,10 +244,33 @@ class Recorder(
         checkAutoPause(fix.elapsedMs)
     }
 
+    /**
+     * Accelerometer verdict for runs: true = on the move, false = standing still. While it says
+     * moving we never auto-pause, and when it says moving during an auto-pause we resume at once
+     * instead of waiting for GPS to notice.
+     */
+    suspend fun onBodyMotion(moving: Boolean) = command {
+        val s = state.value
+        if (!s.isActive) return@command
+        bodyMoving = moving
+        if (moving && s.status == RecordingStatus.AUTO_PAUSED) {
+            logPause(PauseType.AUTO_RESUME)
+            resumeMoving(resetFilter = false, gapCounts = true)
+            _state.update { it.copy(status = RecordingStatus.RECORDING) }
+        }
+    }
+
     /** Converts a fix's monotonic timestamp into "ms since the activity started". */
     fun elapsedForRealtime(realtimeMs: Long): Long = elapsedBaseMs + (realtimeMs - elapsedRefRealtime)
 
     // ---- Internals --------------------------------------------------------------------------
+
+    /** True when startup found a recording that was cut off while it was running (process killed). */
+    var interrupted = false
+        private set
+
+    /** Latest accelerometer verdict; null when there's none (not a run, or no sensor). */
+    private var bodyMoving: Boolean? = null
 
     /** Set after a manual resume (or recovery) so the gap to the next point isn't counted as distance. */
     private var resumedSinceLastPoint = false
@@ -258,9 +287,14 @@ class Recorder(
         elevation = ElevationTracker()
         lastFixRealtime = null
         resumedSinceLastPoint = false
+        bodyMoving = null
     }
 
     private fun elapsedNow() = elapsedForRealtime(clock.elapsedRealtimeMs())
+
+    /** Reported speed, or (when the device reports none or zero) speed from recent positions. */
+    private fun currentSpeed(fix: Fix): Float =
+        fix.speed?.takeIf { it > 0f } ?: autoPause.windowSpeedMps()?.toFloat() ?: 0f
 
     private fun timerNow(): Long = timerBaseMs + (timerSegmentStart?.let { clock.elapsedRealtimeMs() - it } ?: 0)
 
@@ -279,7 +313,7 @@ class Recorder(
     private suspend fun checkAutoPause(nowElapsed: Long) {
         val s = state.value
         if (s.status != RecordingStatus.RECORDING || !s.autoPauseEnabled || s.gps != GpsStatus.OK) return
-        if (!autoPause.shouldPause(nowElapsed)) return
+        if (bodyMoving == true || !autoPause.shouldPause(nowElapsed)) return
         stopTimer()
         logPause(PauseType.AUTO_PAUSE)
         _state.update { it.copy(status = RecordingStatus.AUTO_PAUSED, speedMps = 0f) }
@@ -364,7 +398,15 @@ class Recorder(
             currentSplitMs = splits.currentSplitTimer(timerBaseMs), currentSplitDistanceM = splits.currentSplitDistance(),
             laps = dao.laps(activity.guid).size,
         )
-        if (!finished) dao.insertPause(PauseEventEntity(activityGuid = activity.guid, type = PauseType.MANUAL_PAUSE, systemTimeMs = clock.wallTimeMs(), elapsedTimeMs = elapsedBaseMs))
+        if (!finished) {
+            // Log the stop unless it was already paused when the process died.
+            val lastEvent = dao.pauseEvents(activity.guid).lastOrNull()?.type
+            if (lastEvent != PauseType.MANUAL_PAUSE && lastEvent != PauseType.AUTO_PAUSE) {
+                interrupted = true
+                dao.insertPause(PauseEventEntity(activityGuid = activity.guid, type = PauseType.MANUAL_PAUSE, systemTimeMs = clock.wallTimeMs(), elapsedTimeMs = elapsedBaseMs))
+            }
+            startTicker() // keep elapsed time and GPS status moving while it waits for a resume
+        }
     }
 
     companion object {

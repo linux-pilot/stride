@@ -66,6 +66,14 @@ class WaypointFilterTest {
         assertEquals(Classification.IGNORE_AUTO_PAUSED, filter.classify(fix(2, 10.0), Motion.AUTO_PAUSED, false))
         assertEquals(Classification.ACCEPT_AUTORESUMING, filter.classify(fix(3, 13.0), Motion.AUTO_PAUSED, true))
     }
+
+    @Test fun glitchWhileAutoPausedDoesNotResume() {
+        filter.classify(fix(0, 0.0), Motion.RECORDING, true)
+        // Stopped; one fix 200 m away a second later looks like movement but can't be real.
+        assertEquals(Classification.IGNORE_JUMP, filter.classify(fix(1, 200.0), Motion.AUTO_PAUSED, true))
+        // After a long stop, moving off for real is still fine.
+        assertEquals(Classification.ACCEPT_AUTORESUMING, filter.classify(fix(120, 200.0), Motion.AUTO_PAUSED, true))
+    }
 }
 
 class AutoPauseDetectorTest {
@@ -109,5 +117,33 @@ class ElevationTrackerTest {
         val e = ElevationTracker()
         listOf(10.0, 11.0, 12.0, 11.0, 14.0, 13.0, 20.0, 15.0, 19.0).forEach(e::add)
         assertEquals(14.0, e.gainM, 0.001) // 10 -> 14 (+4), -> 20 (+6), drop to 15 resets the reference, -> 19 (+4)
+    }
+}
+
+class AudioCueTextTest {
+    @Test fun `spoken durations`() {
+        assertEquals("5 minutes 12 seconds", AudioCues.duration(312_000))
+        assertEquals("1 hour 1 second", AudioCues.duration(3_601_000))
+        assertEquals("1 minute", AudioCues.duration(60_000))
+        assertEquals("0 seconds", AudioCues.duration(200))
+    }
+
+    @Test fun `split cue`() {
+        assertEquals("Kilometre 3. Split 5 minutes. Total time 15 minutes 40 seconds.", AudioCues.split(3, 300_000, 940_000))
+    }
+}
+
+class WindowSpeedTest {
+    @Test fun `speed from positions once the window fills`() {
+        val d = AutoPauseDetector()
+        fun fix(t: Long, north: Double) = Fix(
+            systemTimeMs = 1_700_000_000_000 + t, elapsedMs = t, latitude = 19.0 + north / 111_320, longitude = 72.8,
+            altitude = null, speed = 0f, horizontalAccuracy = 5f, verticalAccuracy = null,
+        )
+        d.onFix(fix(0, 0.0))
+        d.onFix(fix(2000, 6.0))
+        assertEquals(null, d.windowSpeedMps())
+        d.onFix(fix(4000, 12.0))
+        assertEquals(3.0, d.windowSpeedMps()!!, 0.05)
     }
 }

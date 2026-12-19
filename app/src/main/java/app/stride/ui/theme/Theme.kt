@@ -40,8 +40,6 @@ object StrideColors {
     val Success = Color(0xFF2E9E5B)
     val Error = Color(0xFFB3261E)
     val MapGround = Color(0xFFE9E5F0)
-    val MapPark = Color(0xFFD5EBCF)
-    val MapWater = Color(0xFFCFE2F6)
 }
 
 /** The swappable accent (Material You-style personalisation). Defaults to volt lime. */

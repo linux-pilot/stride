@@ -1,5 +1,6 @@
 package app.stride.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -42,6 +43,12 @@ data class ActivityEntity(
     val startBatteryPct: Int? = null,
     val endBatteryPct: Int? = null,
     val deviceModel: String = "",
+    /** Fastest 1 / 5 / 10 km inside this activity (runs only), moving time in ms. */
+    val best1kMs: Long? = null,
+    val best5kMs: Long? = null,
+    val best10kMs: Long? = null,
+    /** Whether the best efforts above have been worked out from the track. */
+    @ColumnInfo(defaultValue = "0") val effortsComputed: Boolean = false,
 )
 
 /**
@@ -108,4 +115,43 @@ data class LapEventEntity(
     val timerTimeMs: Long,
     val elapsedTimeMs: Long,
     val distanceM: Double,
+)
+
+/** What a goal measures. */
+object GoalKind {
+    const val DISTANCE = "DISTANCE" // target in metres
+    const val ELEVATION = "ELEVATION" // target in metres
+    const val ACTIVITIES = "ACTIVITIES" // target is a count
+    const val MOVING_TIME = "MOVING_TIME" // target in ms
+}
+
+/** The calendar period a goal resets on. */
+object GoalPeriod {
+    const val WEEK = "WEEK"
+    const val MONTH = "MONTH"
+    const val YEAR = "YEAR"
+}
+
+/** A personal goal. Progress is computed from saved activities, never stored. */
+@Entity(tableName = "goals")
+data class GoalEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val kind: String,
+    val period: String,
+    /** Sport name, or null for every sport. */
+    val sport: String?,
+    val target: Double,
+    val createdAtMs: Long,
+    /** Shown big at the top of the Goals screen. */
+    val featured: Boolean = false,
+)
+
+/** The single user's profile and preferences. Always one row with id 1. */
+@Entity(tableName = "profile")
+data class ProfileEntity(
+    @PrimaryKey val id: Int = 1,
+    val name: String = "",
+    val accentIndex: Int = 0,
+    val audioCues: Boolean = true,
+    val onboarded: Boolean = false,
 )

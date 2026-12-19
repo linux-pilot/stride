@@ -2,22 +2,24 @@ package app.stride.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -26,129 +28,154 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.stride.data.db.TrackPoint
+import app.stride.recording.Dates
+import app.stride.recording.Format
+import app.stride.recording.LatLon
+import app.stride.stride
 import app.stride.ui.components.EqualRow
 import app.stride.ui.components.MapSketch
 import app.stride.ui.components.Pill
+import app.stride.ui.components.Projection
 import app.stride.ui.components.RoundIconButton
 import app.stride.ui.components.Stat
+import app.stride.ui.components.toSketch
 import app.stride.ui.theme.LocalAccent
 import app.stride.ui.theme.StrideColors
 import app.stride.ui.theme.StrideIcons
 
-private val loopRoute = listOf(
-    Offset(0.31f, 0.70f), Offset(0.45f, 0.60f), Offset(0.60f, 0.63f), Offset(0.85f, 0.56f),
-    Offset(0.70f, 0.48f), Offset(0.52f, 0.53f), Offset(0.31f, 0.70f),
-)
-/** Your own past routes, drawn faintly under the selected one. */
-private val yourRoutes = listOf(
-    listOf(Offset(0.15f, 0.76f), Offset(0.4f, 0.55f), Offset(0.6f, 0.4f), Offset(0.87f, 0.26f)),
-    listOf(Offset(0.08f, 0.36f), Offset(0.4f, 0.34f), Offset(0.7f, 0.48f), Offset(0.95f, 0.62f)),
-)
-
+/**
+ * Your own routes, one at a time, with every other route you've recorded drawn faintly
+ * at the same scale. Drawn on-device on a metre grid: no map tiles are fetched.
+ */
 @Composable
-fun MapsScreen(onRunRoute: () -> Unit) {
+fun MapsScreen(onOpenActivity: (String) -> Unit, onGoAgain: (sport: String) -> Unit) {
     val accent = LocalAccent.current
-    val query = rememberTextFieldState()
-    var saved by rememberSaveable { mutableStateOf(false) }
-    var chip by rememberSaveable { mutableIntStateOf(0) }
+    val repo = LocalContext.current.stride.repository
+    val saved by repo.saved.collectAsStateWithLifecycle()
+    val activities = saved ?: return Box(Modifier.fillMaxSize().background(StrideColors.MapGround))
+    var filter by rememberSaveable { mutableStateOf<String?>(null) }
+    var index by rememberSaveable { mutableIntStateOf(0) }
+
+    // Any distance means at least two accepted GPS points, so there's a route to draw.
+    val withRoutes = activities.filter { it.distanceM > 0 }
+    val sportsUsed = withRoutes.map { it.sport }.distinct()
+    val sport = filter?.takeIf { it in sportsUsed } // a sport you've since deleted counts as "All"
+    val shown = withRoutes.filter { sport == null || it.sport == sport }
+    if (shown.isEmpty()) return EmptyMaps()
+    val i = index.coerceIn(0, shown.lastIndex)
+    val selected = shown[i]
+
+    // Full detail for the route on show; rough outlines for the rest.
+    val focus by produceState<List<LatLon>?>(null, selected.guid) {
+        value = repo.track(selected.guid).map { LatLon(it.latitude, it.longitude) }
+    }
+    val rough by produceState<Map<String, List<TrackPoint>>>(emptyMap(), activities) { value = repo.roughTracks() }
+    val (route, ghosts) = remember(focus, shown, rough) {
+        val points = focus.orEmpty()
+        if (points.isEmpty()) return@remember emptyList<Offset>() to emptyList()
+        val projection = Projection(points.first())
+        val shownIds = shown.mapTo(HashSet()) { it.guid }
+        points.toSketch(projection) to rough.filterKeys { it != selected.guid && it in shownIds }.values.map { track ->
+            track.map { LatLon(it.latitude, it.longitude) }.toSketch(projection, maxPoints = 150)
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
-        MapSketch(loopRoute, Modifier.fillMaxSize(), startColor = accent, ghostRoutes = yourRoutes)
+        MapSketch(
+            route, Modifier.fillMaxSize(), startColor = accent, ghostRoutes = ghosts, padding = 0.1f,
+            insetTop = 140.dp + WindowInsets.statusBars.asPaddingValues().calculateTopPadding(), insetBottom = 250.dp,
+        )
 
         Column(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).clip(CircleShape).background(StrideColors.Surface).padding(start = 18.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(StrideIcons.Search, null, tint = StrideColors.Primary, modifier = Modifier.size(22.dp))
-                BasicTextField(
-                    state = query,
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = StrideColors.Ink),
-                    cursorBrush = SolidColor(StrideColors.Primary),
-                    modifier = Modifier.weight(1f).semantics { contentDescription = "Search routes" },
-                    decorator = { inner ->
-                        Box {
-                            if (query.text.isEmpty()) Text("search your routes…", style = MaterialTheme.typography.bodyLarge, color = StrideColors.InkMuted)
-                            inner()
-                        }
-                    },
-                )
-                RoundIconButton(StrideIcons.Mic, "Search by voice", onClick = {}, container = StrideColors.PrimarySoft, tint = StrideColors.Primary, size = 40.dp)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Run", "3–8 km", "Saved", "My heatmap").forEachIndexed { i, label ->
-                    Pill(label, selected = i == chip, onClick = { chip = i }, unselectedContainer = StrideColors.Surface)
+            Text("your routes", style = MaterialTheme.typography.headlineLarge, color = StrideColors.Ink, modifier = Modifier.padding(horizontal = 4.dp))
+            if (sportsUsed.size > 1) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("All", selected = sport == null, onClick = { filter = null; index = 0 }, unselectedContainer = StrideColors.Surface)
+                    sportsUsed.forEach { s ->
+                        Pill(s, selected = sport == s, onClick = { filter = s; index = 0 }, unselectedContainer = StrideColors.Surface)
+                    }
                 }
             }
         }
 
-        Column(Modifier.align(Alignment.BottomCenter).padding(16.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = {},
-                modifier = Modifier.height(52.dp),
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = StrideColors.Ink, contentColor = StrideColors.Surface),
-            ) {
-                Icon(StrideIcons.Pencil, null, tint = accent, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("Draw a route", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            }
-            Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(StrideColors.Surface).padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.height(26.dp).clip(CircleShape).background(accent).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
-                            Text("your go-to · run 14×", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
-                        }
-                        Text("seaface loop", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
-                    }
-                    RoundIconButton(
-                        StrideIcons.Bookmark, if (saved) "Remove saved route" else "Save route", onClick = { saved = !saved },
-                        container = if (saved) StrideColors.Ink else StrideColors.SurfaceContainer,
-                        tint = if (saved) accent else StrideColors.Ink,
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(32.dp)).background(StrideColors.Surface).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "${Dates.label(selected.startTimeMs)} · ${selected.sport} · ${i + 1} of ${shown.size}",
+                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = StrideColors.InkMuted, maxLines = 1,
+                    )
+                    Text(
+                        selected.title ?: Dates.defaultTitle(selected.startTimeMs, selected.sport),
+                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink, maxLines = 1,
                     )
                 }
-                EqualRow {
-                    Stat("Distance", "5.8 km", Modifier.weight(1f), valueSize = 18.sp)
-                    Stat("Elevation", "12 m", Modifier.weight(1f), valueSize = 18.sp)
-                    Stat("Est. time", "34 min", Modifier.weight(1f), valueSize = 18.sp)
+                if (shown.size > 1) {
+                    RoundIconButton(StrideIcons.Back, "Newer route", onClick = { index = (i - 1 + shown.size) % shown.size }, container = StrideColors.SurfaceContainer)
+                    RoundIconButton(StrideIcons.Forward, "Older route", onClick = { index = (i + 1) % shown.size }, container = StrideColors.SurfaceContainer)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = onRunRoute,
-                        modifier = Modifier.weight(1f).height(52.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = StrideColors.Primary, contentColor = Color.White),
-                    ) {
-                        Icon(StrideIcons.Play, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(8.dp))
-                        Text("Run this", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    }
-                    Surface(onClick = {}, modifier = Modifier.height(52.dp), shape = CircleShape, color = StrideColors.Surface, border = BorderStroke(1.5.dp, StrideColors.Outline)) {
-                        Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-                            Text("Details", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = StrideColors.Ink)
-                        }
+            }
+            EqualRow {
+                Stat("Distance", "${Format.km(selected.distanceM)} km", Modifier.weight(1f), valueSize = 18.sp)
+                Stat("Elevation", "%.0f m".format(selected.elevationGainM), Modifier.weight(1f), valueSize = 18.sp)
+                Stat("Time", Format.clock(selected.timerTimeMs), Modifier.weight(1f), valueSize = 18.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { onGoAgain(selected.sport) },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = StrideColors.Primary, contentColor = Color.White),
+                ) {
+                    Icon(StrideIcons.Play, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
+                    Text("Go again", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+                Surface(
+                    onClick = { onOpenActivity(selected.guid) }, modifier = Modifier.height(52.dp), shape = CircleShape,
+                    color = StrideColors.Surface, border = BorderStroke(1.5.dp, StrideColors.Outline),
+                ) {
+                    Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                        Text("Details", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = StrideColors.Ink)
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun EmptyMaps() {
+    Box(Modifier.fillMaxSize()) {
+        MapSketch(emptyList(), Modifier.fillMaxSize())
+        Column(
+            Modifier.align(Alignment.Center).padding(24.dp).clip(RoundedCornerShape(32.dp)).background(StrideColors.Surface).padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("no routes yet", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = StrideColors.Ink)
+            Text(
+                "Every route you record with GPS shows up here, drawn on top of each other so you can see where you go.",
+                style = MaterialTheme.typography.bodyMedium, color = StrideColors.InkMuted,
+            )
         }
     }
 }

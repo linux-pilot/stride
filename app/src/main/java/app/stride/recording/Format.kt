@@ -16,6 +16,18 @@ object Format {
         return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
     }
 
+    /** "7h 04m" or "42m". */
+    fun hoursMinutes(ms: Long): String {
+        val minutes = ms / 60_000
+        return if (minutes >= 60) "%dh %02dm".format(minutes / 60, minutes % 60) else "${minutes}m"
+    }
+
+    /** Kilometres with one decimal, or none once it's 100 or more: "8.4", "912". */
+    fun kmShort(km: Double): String = if (km >= 100) "%,.0f".format(km) else "%.1f".format(km)
+
+    /** A best-effort or split time: "4:41", "27:50", "1:02:10". */
+    fun effort(ms: Long?): String = if (ms == null) "–" else clock(ms).trimStart('0').let { if (it.startsWith(":")) "0$it" else it }
+
     /** Pace like 6:10, or "–:––" when there is none. */
     fun pace(secPerKm: Double?): String {
         if (secPerKm == null || secPerKm.isNaN() || secPerKm > 99 * 60) return "–:––"

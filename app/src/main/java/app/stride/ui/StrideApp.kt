@@ -21,8 +21,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,11 +37,13 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import app.stride.recording.RecordingService
 import app.stride.recording.RecordingStatus
 import app.stride.stride
 import app.stride.ui.screens.ActivityScreen
@@ -57,6 +60,7 @@ import app.stride.ui.theme.LocalAccent
 import app.stride.ui.theme.StrideColors
 import app.stride.ui.theme.StrideIcons
 import app.stride.ui.theme.StrideTheme
+import kotlinx.coroutines.launch
 
 object Routes {
     const val WELCOME = "welcome"
@@ -75,30 +79,56 @@ private val tabRoutes = setOf(Routes.HOME, Routes.MAPS, Routes.RECORD, Routes.GO
 
 @Composable
 fun StrideApp() {
-    var accentIndex by rememberSaveable { mutableIntStateOf(0) }
-    StrideTheme(accent = AccentOptions[accentIndex].color) {
+    val context = LocalContext.current
+    val repo = context.stride.repository
+    val loaded by repo.loadedProfile.collectAsStateWithLifecycle()
+    // Wait for the profile so the right first screen and accent show without a flash.
+    val profile = loaded ?: return Box(Modifier.fillMaxSize().background(StrideColors.Surface))
+    val scope = rememberCoroutineScope()
+
+    StrideTheme(accent = AccentOptions.getOrElse(profile.accentIndex) { AccentOptions[0] }.color) {
         val nav = rememberNavController()
         val current = nav.currentBackStackEntryAsState().value?.destination?.route
+        val start = remember { if (profile.onboarded) Routes.HOME else Routes.WELCOME }
+        // Sport chosen elsewhere (e.g. "Go again" on Maps) for the Record screen to pick up once.
+        var preselectedSport by remember { mutableStateOf<String?>(null) }
 
         // Coming back after the app was closed or killed mid-recording: go straight to it.
-        val context = LocalContext.current
         LaunchedEffect(Unit) {
             val recording = context.stride.recorder.awaitReady()
+            RecordingService.cancelInterrupted(context) // the app is open now; the screen says it all
             if (recording.isActive || recording.status == RecordingStatus.FINISHED) {
-                nav.navigate(Routes.HOME) { popUpTo(Routes.WELCOME) { inclusive = true } }
+                if (start == Routes.WELCOME) nav.navigate(Routes.HOME) { popUpTo(Routes.WELCOME) { inclusive = true } }
                 nav.navigate(if (recording.isActive) Routes.LIVE else Routes.SAVE)
             }
         }
 
         Column(Modifier.fillMaxSize().background(StrideColors.Surface)) {
-            NavHost(nav, startDestination = Routes.WELCOME, modifier = Modifier.weight(1f)) {
+            NavHost(nav, startDestination = start, modifier = Modifier.weight(1f)) {
                 composable(Routes.WELCOME) {
-                    WelcomeScreen(onStart = { nav.navigate(Routes.HOME) { popUpTo(Routes.WELCOME) { inclusive = true } } })
+                    WelcomeScreen(onStart = { name ->
+                        scope.launch { repo.updateProfile { it.copy(name = name.trim(), onboarded = true) } }
+                        nav.navigate(Routes.HOME) { popUpTo(Routes.WELCOME) { inclusive = true } }
+                    })
                 }
-                composable(Routes.HOME) { HomeScreen(onOpenActivity = { nav.navigate(Routes.activity(it)) }) }
-                composable(Routes.MAPS) { MapsScreen(onRunRoute = { nav.switchTab(Routes.RECORD) }) }
+                composable(Routes.HOME) {
+                    HomeScreen(onOpenActivity = { nav.navigate(Routes.activity(it)) }, onRecord = { nav.switchTab(Routes.RECORD) })
+                }
+                composable(Routes.MAPS) {
+                    MapsScreen(
+                        onOpenActivity = { nav.navigate(Routes.activity(it)) },
+                        onGoAgain = { sport ->
+                            preselectedSport = sport
+                            nav.switchTab(Routes.RECORD)
+                        },
+                    )
+                }
                 composable(Routes.RECORD) {
-                    RecordScreen(onStarted = { nav.navigate(Routes.LIVE) { launchSingleTop = true } })
+                    RecordScreen(
+                        preselectedSport = preselectedSport,
+                        onPreselectionUsed = { preselectedSport = null },
+                        onStarted = { nav.navigate(Routes.LIVE) { launchSingleTop = true } },
+                    )
                 }
                 composable(Routes.LIVE) {
                     // Leaving the live screen doesn't stop anything: the service keeps recording.
@@ -118,9 +148,7 @@ fun StrideApp() {
                     ActivityScreen(id = entry.arguments?.getString("id").orEmpty(), onBack = { nav.popBackStack() })
                 }
                 composable(Routes.GOALS) { GoalsScreen() }
-                composable(Routes.YOU) {
-                    YouScreen(accentIndex = accentIndex, onAccentChange = { accentIndex = it })
-                }
+                composable(Routes.YOU) { YouScreen() }
             }
             if (current in tabRoutes) {
                 StrideNavBar(current = current!!, onSelect = { nav.switchTab(it) })

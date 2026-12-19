@@ -1,23 +1,29 @@
 package app.stride
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
 import android.os.BatteryManager
 import android.os.Build
 import android.os.SystemClock
+import app.stride.data.StrideRepository
 import app.stride.data.db.StrideDatabase
 import app.stride.recording.DeviceInfo
 import app.stride.recording.Recorder
 import app.stride.recording.RecorderClock
+import app.stride.recording.RecordingService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /** Holds the app-wide singletons: the database and the recording engine. */
 class StrideApplication : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val database: StrideDatabase by lazy { StrideDatabase.create(this) }
+
+    val repository: StrideRepository by lazy { StrideRepository(database, appScope) }
 
     val recorder: Recorder by lazy {
         Recorder(database.activities(), appScope, SystemClockSource, AndroidDeviceInfo(this))
@@ -26,6 +32,19 @@ class StrideApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         recorder // start crash recovery right away
+        repository
+        appScope.launch {
+            val state = recorder.awaitReady()
+            // Killed mid-recording and brought back without the UI (e.g. a service restart):
+            // the recording is saved but paused, so say so.
+            if (recorder.interrupted && state.isActive && !inForeground()) RecordingService.notifyInterrupted(this@StrideApplication, state)
+        }
+    }
+
+    private fun inForeground(): Boolean {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        return info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
     }
 }
 

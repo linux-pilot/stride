@@ -18,20 +18,27 @@ Kotlin, Jetpack Compose + Material 3, Navigation Compose, Room. minSdk 26, compi
 ```
 app/src/main/java/app/stride/
   MainActivity.kt          edge-to-edge host
-  StrideApplication.kt     app singletons: Room database and the Recorder
+  StrideApplication.kt     app singletons: Room database, repository and the Recorder
   recording/
     Track.kt               pure logic: GPS fix filter, auto-pause, haversine, splits, elevation
+    BodyMotion.kt          pure logic: accelerometer "moving or still" for runs
     Recorder.kt            recording state machine, three clocks, writes every fix to Room, crash recovery
-    RecordingService.kt    foreground location service: GPS, wake lock, notification with pause/resume
+    RecordingService.kt    foreground location service: GPS, accelerometer, sea-level altitude, wake lock, notification
+    AudioCues.kt           spoken per-km splits (text-to-speech, ducks your music)
     Format.kt              clock / pace / date formatting
-  data/db/                 Room: activities, waypoints, pause_events, lap_events
-  data/SampleData.kt       placeholder content for screens that aren't wired to data yet
+  data/
+    Stats.kt               pure logic: week/month/year totals, streaks, records, best efforts, goal progress
+    StrideRepository.kt    saved activities, overview stats, goals and profile as flows
+    GoalText.kt            goal titles, progress text and the editor's number format
+    Gpx.kt                 GPX 1.1 export
+    db/                    Room: activities, waypoints, pause_events, lap_events, goals, profile
   ui/StrideApp.kt          routes, nav graph, bottom bar with the centre Record button
   ui/theme/                colors, accent options, Bricolage Grotesque type scale, icons
-  ui/components/           pills, segmented control, stats, MapSketch (map placeholder), route projection
+  ui/components/           pills, segmented control, stats, MapSketch (route on a metre grid), projection
   ui/screens/              Welcome, Home, Record, Live, Save, Activity, Maps, Goals, You
-app/schemas/               exported Room schema (for migrations)
-app/src/test/              unit tests for the recording engine
+app/schemas/               exported Room schemas (for migrations)
+app/src/test/              unit tests: recording engine, stats, goals, GPX
+app/src/androidTest/       database upgrade test (runs on a device or emulator)
 ```
 
 ## Recording
@@ -41,13 +48,24 @@ Tap Record, then **start**. The app asks for location (and, on Android 13+, noti
 - **Every fix is written to Room as it arrives**, including rejected ones (`isFiltered = 1` plus the reason), so a track can be reprocessed later.
 - **Filter**, in order: wall clock before 2020, manual pause, accuracy worse than 150 m (or missing), duplicate timestamp, auto-paused, implausible jump (faster than 12 m/s running, 30 m/s riding, 8 m/s walking), and jitter under 3 m. The first fix after a start or resume always reconnects the track. After 5 jumps in a row the filter starts over from the new position.
 - **Three clocks** per fix: wall time, monotonic elapsed time, and moving time (elapsed minus pauses).
-- **Auto-pause** (toggle on the Record screen): pauses after 10 s without movement and resumes on the first moving fix. Movement means reported GPS speed above 0.33 m/s, or the position moving more than the GPS accuracy over the last 4 s. The second test covers receivers that report speed 0.
+- **Auto-pause** (toggle on the Record screen): pauses after 10 s without movement and resumes on the first moving fix. Movement means reported GPS speed above 0.33 m/s, or the position moving more than the GPS accuracy over the last 4 s. The second test covers receivers that report speed 0. A fix that would need an impossible speed to get there doesn't count as moving.
+- **Runs also use the accelerometer:** while it says you're moving, the run never auto-pauses; when it says you've started again, the run resumes at once instead of waiting for GPS.
+- **Altitude** is converted to height above sea level where the phone can do it (one datum per activity).
+- **Audio cues** (toggle on Record, Live or in settings) announce each kilometre: split time and total time.
 - **Pause and lap events** are stored as separate rows.
 - **Distance** uses haversine (R = 6,371 km). **Elevation gain** uses a 3 m dead band.
 - **Foreground service** (`location` type) with a partial wake lock and a notification with Pause/Resume. It survives the UI being closed.
-- **Crash recovery:** if the process dies mid-recording, the app reopens on the live screen with the recording paused and nothing lost. If the system restarts the service it tries to carry on recording (Android may refuse a background start; then the recording waits, paused). A finished-but-unsaved activity reopens on the save form.
+- **Crash recovery:** if the process dies mid-recording, the app reopens on the live screen with the recording paused and nothing lost. If the system restarts the service it tries to carry on recording. Recent Android versions refuse that from the background; then the recording waits, paused, and a notification says so.
 
-Home lists your saved activities (sample cards are shown until the first one is saved), and an activity's page shows its route, totals and per-km splits rebuilt from the stored track.
+## Your data
+
+- **Home:** this week against your weekly distance goal, your streak, and your activities with route thumbnails.
+- **You:** week / month / year totals with a comparison to the same stretch of the previous period, active days, moving time, run pace trend, sport mix, best 1 / 5 / 10 km and personal records. Settings: your name, accent colour, audio cues.
+- **Goals:** distance, climb, number of activities or moving time, per week, month or year, for one sport or all. Progress is always worked out from your saved activities.
+- **Maps:** your own routes, one at a time, with your other routes drawn faintly at the same scale. No map tiles are downloaded.
+- **Activity:** route, totals, best efforts and per-km splits rebuilt from the stored track. Export as GPX or delete.
+
+Everything is stored in a local database. The app has no internet permission. Android's own backup may include the database.
 
 ### Testing with the emulator
 
@@ -61,16 +79,17 @@ Send a fix like this once a second with a changing latitude to simulate a run. T
 
 ```bash
 ./gradlew :app:testDebugUnitTest
+./gradlew :app:connectedDebugAndroidTest   # needs a device or emulator; uninstalls the app afterwards
 ```
 
 ## Next steps
 
-1. Stats from the database: the This Week card, You analytics and Goals still show sample numbers.
-2. Accelerometer-based auto-pause for runs (phone on the body) and BLE heart-rate straps.
-3. Altitude to MSL via the AndroidX altitude converter (gain isn't affected, absolute height is).
-4. Real maps: swap `MapSketch` for MapLibre with your own style.
-5. Local backup: export/import your data (GPX/FIT files and a full archive). No backend or social features are planned.
+1. BLE heart-rate straps.
+2. Import, and a full-archive export (GPX already works per activity).
+3. Optional real maps (MapLibre) behind a setting, since tiles would reveal where you are to a tile server.
 
-## Licenses
+No backend or social features are planned.
 
-Bricolage Grotesque is used under the SIL Open Font License (`licenses/BricolageGrotesque-OFL.txt`).
+## License
+
+MIT, see `LICENSE`. Bricolage Grotesque is used under the SIL Open Font License (`licenses/BricolageGrotesque-OFL.txt`).

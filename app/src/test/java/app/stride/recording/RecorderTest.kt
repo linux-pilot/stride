@@ -83,6 +83,40 @@ class RecorderTest {
         assertEquals(listOf(PauseType.AUTO_PAUSE, PauseType.AUTO_RESUME), dao.pauses.map { it.type })
     }
 
+    @Test fun accelerometerSayingMovingPreventsAutoPause() = runTest {
+        val r = recorder()
+        r.start("Run", autoPauseEnabled = true)
+        r.onFix(fixAt(0.0))
+        r.onBodyMotion(moving = true) // e.g. jogging on the spot, or GPS lagging behind
+        repeat(15) { advance(1000); r.onFix(fixAt(0.5, speed = 0.1f)) }
+        assertEquals(RecordingStatus.RECORDING, r.state.value.status)
+        r.onBodyMotion(moving = false)
+        advance(1000); r.onFix(fixAt(0.5, speed = 0.1f))
+        assertEquals(RecordingStatus.AUTO_PAUSED, r.state.value.status)
+    }
+
+    @Test fun accelerometerResumesBeforeGpsNotices() = runTest {
+        val r = recorder()
+        r.start("Run", autoPauseEnabled = true)
+        r.onFix(fixAt(0.0))
+        r.onBodyMotion(moving = false)
+        repeat(11) { advance(1000); r.onFix(fixAt(0.5, speed = 0.1f)) }
+        assertEquals(RecordingStatus.AUTO_PAUSED, r.state.value.status)
+        r.onBodyMotion(moving = true)
+        assertEquals(RecordingStatus.RECORDING, r.state.value.status)
+        advance(4000); r.onFix(fixAt(12.0, speed = 3f))
+        assertEquals(12.0, r.state.value.distanceM, 0.1) // counted from where we stopped
+        assertEquals(listOf(PauseType.AUTO_PAUSE, PauseType.AUTO_RESUME), dao.pauses.map { it.type })
+    }
+
+    @Test fun bodyMotionIgnoredWhenManuallyPaused() = runTest {
+        val r = recorder()
+        r.start("Run", autoPauseEnabled = true)
+        r.pause()
+        r.onBodyMotion(moving = true)
+        assertEquals(RecordingStatus.PAUSED, r.state.value.status)
+    }
+
     @Test fun finishSaveAndDiscard() = runTest {
         val r = recorder()
         r.start("Ride", autoPauseEnabled = false)
@@ -113,6 +147,10 @@ class RecorderTest {
         assertEquals(RecordingStatus.PAUSED, s.status)
         assertEquals(50.0, s.distanceM, 0.5)
         assertEquals(2, s.route.size)
+        // While waiting to be resumed, elapsed time keeps counting but moving time doesn't.
+        advance(3_000)
+        assertEquals(s.elapsedMs + 3_000, second.state.value.elapsedMs)
+        assertEquals(s.timerMs, second.state.value.timerMs)
         second.resume()
         assertEquals(RecordingStatus.RECORDING, second.state.value.status)
         assertTrue(dao.pauses.any { it.type == PauseType.MANUAL_PAUSE })
@@ -150,5 +188,8 @@ private class FakeDao : ActivityDao {
     override suspend fun pauseEvents(guid: String) = pauses.filter { it.activityGuid == guid }
     override suspend fun insertLap(lap: LapEventEntity) { lapList += lap }
     override suspend fun laps(guid: String) = lapList.filter { it.activityGuid == guid }
+    override suspend fun savedWithoutEfforts() = activities.value.filter { it.status == ActivityStatus.SAVED && !it.effortsComputed }
+    override suspend fun recentRoughTracks(activities: Int, step: Int) = emptyList<app.stride.data.db.TrackPoint>()
+    override suspend fun roughTrack(guid: String, step: Int) = emptyList<app.stride.data.db.TrackPoint>()
 }
 

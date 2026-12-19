@@ -145,25 +145,6 @@ fun SaveScreen(onBack: () -> Unit, onDiscard: () -> Unit, onSaved: (String) -> U
                     }
                 }
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    onClick = {}, modifier = Modifier.size(84.dp), shape = RoundedCornerShape(22.dp),
-                    color = StrideColors.Surface, border = BorderStroke(2.dp, StrideColors.Outline),
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)) {
-                        Icon(StrideIcons.Camera, null, tint = StrideColors.Primary, modifier = Modifier.size(22.dp))
-                        Text("Add photo", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = StrideColors.Primary, textAlign = TextAlign.Center)
-                    }
-                }
-                Column(
-                    Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(22.dp)).background(StrideColors.SurfaceContainer).padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
-                ) {
-                    Text("Shoes: daily trainers", style = MaterialTheme.typography.labelLarge, color = StrideColors.Ink)
-                    Text("412 km on these", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Normal, color = StrideColors.InkMuted)
-                }
-            }
         }
 
         Button(
@@ -194,7 +175,7 @@ private fun SummaryCard(state: RecordingState) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         MapSketch(
-            route = state.route.toSketch(margin = 0.18f),
+            route = state.route.toSketch(),
             modifier = Modifier.size(76.dp).clip(RoundedCornerShape(20.dp)),
             startColor = accent,
         )
