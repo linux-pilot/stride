@@ -1,0 +1,13 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+.tools/
+
+# Local-only: reverse-engineering notes about a third-party app (not for publishing)
+STRAVA_APP_KNOWLEDGE.md
+# Local Claude Code tooling and settings
+.claude/
