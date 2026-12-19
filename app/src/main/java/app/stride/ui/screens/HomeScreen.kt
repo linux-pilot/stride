@@ -50,6 +50,7 @@ import app.stride.recording.Format
 import app.stride.recording.LatLon
 import app.stride.recording.paceSecPerKm
 import app.stride.stride
+import app.stride.update.UpdateCard
 import app.stride.ui.components.EqualRow
 import app.stride.ui.components.MapSketch
 import app.stride.ui.components.NumberWithUnit
@@ -83,6 +84,7 @@ fun HomeScreen(onOpenActivity: (String) -> Unit, onRecord: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         item { Greeting(profile.name) }
+        item { UpdateCard() }
         overview?.let { o -> item { WeekCard(o) } }
         if (activities.isEmpty()) {
             item { EmptyActivities(onRecord) }

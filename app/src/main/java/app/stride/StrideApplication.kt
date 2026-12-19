@@ -12,6 +12,8 @@ import app.stride.recording.DeviceInfo
 import app.stride.recording.Recorder
 import app.stride.recording.RecorderClock
 import app.stride.recording.RecordingService
+import app.stride.recording.RecordingStatus
+import app.stride.update.Updater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +29,10 @@ class StrideApplication : Application() {
 
     val recorder: Recorder by lazy {
         Recorder(database.activities(), appScope, SystemClockSource, AndroidDeviceInfo(this))
+    }
+
+    val updater: Updater by lazy {
+        Updater(this, appScope) { recorder.state.value.status != RecordingStatus.IDLE }
     }
 
     override fun onCreate() {

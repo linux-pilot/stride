@@ -61,6 +61,7 @@ import app.stride.data.PeriodSummary
 import app.stride.data.db.ProfileEntity
 import app.stride.recording.Format
 import app.stride.stride
+import app.stride.update.UpdateSettings
 import app.stride.ui.components.Avatar
 import app.stride.ui.components.EqualRow
 import app.stride.ui.components.NumberWithUnit
@@ -220,6 +221,7 @@ private fun SettingsSheet(profile: ProfileEntity, onDismiss: () -> Unit) {
                 }
                 Switch(checked = profile.audioCues, onCheckedChange = { on -> update { it.copy(audioCues = on) } })
             }
+            UpdateSettings()
         }
     }
 }

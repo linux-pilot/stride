@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -13,16 +15,38 @@ android {
         applicationId = "app.stride"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
+        // 1.2.3 -> 10203, so every release counts up.
+        versionCode = versionName!!.split(".").fold(0) { code, part -> code * 100 + part.toInt() }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // Lets the database upgrade test read the exported schemas.
     sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
 
+    // Release key lives outside the repo (default ~/.stride-release/signing.properties).
+    // Without it, release builds come out unsigned. Updates only install over a build signed with the same key.
+    val signing = file(System.getenv("STRIDE_SIGNING") ?: "${System.getProperty("user.home")}/.stride-release/signing.properties")
+        .takeIf { it.exists() }
+        ?.let { f -> Properties().apply { f.inputStream().use { load(it) } } }
+    signingConfigs {
+        if (signing != null) {
+            create("release") {
+                storeFile = file(signing.getProperty("storeFile"))
+                storePassword = signing.getProperty("storePassword")
+                keyAlias = signing.getProperty("keyAlias")
+                keyPassword = signing.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            // Installs next to the release app instead of clashing with its signature.
+            applicationIdSuffix = ".debug"
+        }
         release {
+            if (signing != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
@@ -56,6 +80,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.json) // Android's org.json is a stub in unit tests
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.androidx.test.runner)
 }

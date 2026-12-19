@@ -11,6 +11,16 @@ Stride is for one person only: no accounts, followers, clubs, kudos or feeds. Ev
 ./gradlew :app:installDebug
 ```
 
+Debug builds install as "Stride dev" (`app.stride.debug`) next to the release app and don't self-update.
+
+### Release
+
+```bash
+./gradlew :app:assembleRelease
+```
+
+The version comes from `versionName` in `app/build.gradle.kts` (the version code is derived from it). Release builds are signed with the key described by `~/.stride-release/signing.properties` (or the file named in `STRIDE_SIGNING`); without it they come out unsigned. Updates only install over a build signed with the same key, so keep that key safe. Publish by tagging `v<version>` and attaching the APK to a GitHub release.
+
 Kotlin, Jetpack Compose + Material 3, Navigation Compose, Room. minSdk 26, compileSdk 37.1.
 
 ## Layout
@@ -36,8 +46,9 @@ app/src/main/java/app/stride/
   ui/theme/                colors, accent options, Bricolage Grotesque type scale, icons
   ui/components/           pills, segmented control, stats, MapSketch (route on a metre grid), projection
   ui/screens/              Welcome, Home, Record, Live, Save, Activity, Maps, Goals, You
+  update/                  self-update from GitHub releases: check, download, verify, install
 app/schemas/               exported Room schemas (for migrations)
-app/src/test/              unit tests: recording engine, stats, goals, GPX
+app/src/test/              unit tests: recording engine, stats, goals, GPX, release parsing
 app/src/androidTest/       database upgrade test (runs on a device or emulator)
 ```
 
@@ -65,7 +76,13 @@ Tap Record, then **start**. The app asks for location (and, on Android 13+, noti
 - **Maps:** your own routes, one at a time, with your other routes drawn faintly at the same scale. No map tiles are downloaded.
 - **Activity:** route, totals, best efforts and per-km splits rebuilt from the stored track. Export as GPX or delete.
 
-Everything is stored in a local database. The app has no internet permission. Android's own backup may include the database.
+Everything is stored in a local database. Android's own backup may include the database. The only network use is the update check below.
+
+## Install and updates
+
+Download `stride-<version>.apk` from [Releases](https://github.com/linux-pilot/stride/releases) and open it on your phone (allow your browser to install apps when Android asks).
+
+Stride updates itself from those releases. With **Update automatically** on (settings on the You tab, on by default) it asks GitHub once a day for the latest release, downloads a newer APK, checks its size and SHA-256, and installs it the next time you leave the app. It never installs during a recording. Android 12+ updates it without asking once Stride may install apps; older versions show the usual "update this app?" prompt. Turn it off and use **Check now** instead if you prefer. GitHub sees your IP address when the app checks.
 
 ### Testing with the emulator
 

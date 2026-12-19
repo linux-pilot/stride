@@ -322,7 +322,7 @@ class RecordingService : Service() {
             context.getSystemService(NotificationManager::class.java).cancel(INTERRUPTED_NOTIFICATION_ID)
         }
 
-        private fun openAppIntent(context: Context) = PendingIntent.getActivity(
+        fun openAppIntent(context: Context): PendingIntent = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
